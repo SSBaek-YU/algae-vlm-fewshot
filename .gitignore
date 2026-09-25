@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pt
+*.json
+*.yaml
+*.png
+*.pdf
+*.jpg
+*.tif
+*.csv
+data/
+images/
+.claude/
+CLAUDE.md
