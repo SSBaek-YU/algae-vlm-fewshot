@@ -67,6 +67,22 @@ def main():
     def emb_text(s):
         e=model.encode_text(clip.tokenize([s],truncate=True).to(dev)).float()
         return (e/e.norm(dim=-1,keepdim=True))[0]
+
+    def emb_prompt(c, full):
+        """Embedding of a prompt of taxon c. A prompt longer than the context of the text encoder is divided at sentence
+        boundaries into parts of at most 75 tokens, each part is encoded with the taxon name, and the embeddings are averaged."""
+        import re as _re
+        ntok = lambda s: len(clip.clip._tokenizer.encode(s))
+        if ntok(full) <= 75: return emb_text(full)
+        body = _re.sub(r"^" + _re.escape(c) + r"\s*[:,]\s*", "", full)
+        parts, cur = [], ""
+        for snt in [x.strip() for x in _re.split(r"(?<=[.;])\s+", body) if x.strip()]:
+            cand = (cur + " " + snt).strip()
+            if cur and ntok(f"{c}: {cand}") > 75: parts.append(f"{c}: {cur}"); cur = snt
+            else: cur = cand
+        if cur: parts.append(f"{c}: {cur}")
+        e = sum(emb_text(x) for x in parts)
+        return e / e.norm()
     @torch.no_grad()
     def emb_imgs(paths,visual=None):
         vis=visual or model.visual; out=[]
@@ -81,7 +97,7 @@ def main():
     def norm(v): return v/v.norm()
 
     T_short={c:emb_text(TXT[c]["short"]) for c in classes}
-    T_rich ={c:emb_text(TXT[c]["rich"])  for c in classes}
+    T_rich ={c:emb_prompt(c,TXT[c]["rich"])  for c in classes}
     T_disc ={c:emb_text(TXT[c]["disc"])  for c in classes}
     test_paths={c:files(os.path.join(DS,"test"),c) for c in classes}
     test_emb  ={c:emb_imgs(test_paths[c]) for c in classes}

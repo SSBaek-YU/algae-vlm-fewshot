@@ -50,6 +50,22 @@ def main():
     def emb_text(s):
         t = clip.tokenize([s], truncate=True).to(dev)
         e = model.encode_text(t).float(); return (e / e.norm(dim=-1, keepdim=True))[0]
+
+    def emb_prompt(c, full):
+        """Embedding of a prompt of taxon c. A prompt longer than the context of the text encoder is divided at sentence
+        boundaries into parts of at most 75 tokens, each part is encoded with the taxon name, and the embeddings are averaged."""
+        import re as _re
+        ntok = lambda s: len(clip.clip._tokenizer.encode(s))
+        if ntok(full) <= 75: return emb_text(full)
+        body = _re.sub(r"^" + _re.escape(c) + r"\s*[:,]\s*", "", full)
+        parts, cur = [], ""
+        for snt in [x.strip() for x in _re.split(r"(?<=[.;])\s+", body) if x.strip()]:
+            cand = (cur + " " + snt).strip()
+            if cur and ntok(f"{c}: {cand}") > 75: parts.append(f"{c}: {cur}"); cur = snt
+            else: cur = cand
+        if cur: parts.append(f"{c}: {cur}")
+        e = sum(emb_text(x) for x in parts)
+        return e / e.norm()
     @torch.no_grad()
     def emb_imgs(paths, visual=None):
         vis = visual or model.visual
@@ -66,7 +82,7 @@ def main():
 
     T_name = {c: emb_text(f"a microscopy photograph of {c}, a microalga") for c in classes}
     T_short = {c: emb_text(TXT.get(c, {}).get("short", c)) for c in classes}
-    T_rich = {c: emb_text(TXT.get(c, {}).get("rich", c)) for c in classes}
+    T_rich = {c: emb_prompt(c, TXT.get(c, {}).get("rich", c)) for c in classes}
     T_disc = {c: emb_text(TXT.get(c, {}).get("disc", c)) for c in classes}
     test_emb = {c: emb_imgs(paths_of(os.path.join(DS, "test"), c)) for c in classes}
     print("test embedded.", flush=True)

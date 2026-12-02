@@ -117,6 +117,22 @@ def main():
         e = model.encode_text(clip.tokenize([s], truncate=True).to(dev)).float()
         return (e / e.norm(dim=-1, keepdim=True))[0]
 
+    def emb_prompt(c, full):
+        """Embedding of a prompt of taxon c. A prompt longer than the context of the text encoder is divided at sentence
+        boundaries into parts of at most 75 tokens, each part is encoded with the taxon name, and the embeddings are averaged."""
+        import re as _re
+        ntok = lambda s: len(clip.clip._tokenizer.encode(s))
+        if ntok(full) <= 75: return emb_text(full)
+        body = _re.sub(r"^" + _re.escape(c) + r"\s*[:,]\s*", "", full)
+        parts, cur = [], ""
+        for snt in [x.strip() for x in _re.split(r"(?<=[.;])\s+", body) if x.strip()]:
+            cand = (cur + " " + snt).strip()
+            if cur and ntok(f"{c}: {cand}") > 75: parts.append(f"{c}: {cur}"); cur = snt
+            else: cur = cand
+        if cur: parts.append(f"{c}: {cur}")
+        e = sum(emb_text(x) for x in parts)
+        return e / e.norm()
+
     @torch.no_grad()
     def emb_imgs(paths, visual=None):
         vis = visual or model.visual; out = []
@@ -133,7 +149,7 @@ def main():
     def norm(v): return v / v.norm()
 
     T = {"short": {c: emb_text(TXT[c]["short"]) for c in classes},
-         "rich": {c: emb_text(TXT[c]["rich"]) for c in classes},
+         "rich": {c: emb_prompt(c, TXT[c]["rich"]) for c in classes},
          "disc": {c: emb_text(TXT[c]["disc"]) for c in classes}}
     if all("richlong" in TXT[c] for c in classes): T["richlong"] = {c: emb_text(TXT[c]["richlong"]) for c in classes}
     if E1_YAML and E1_SPLIT:

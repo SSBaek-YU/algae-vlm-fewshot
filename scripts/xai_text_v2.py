@@ -55,6 +55,22 @@ def main():
     @torch.no_grad()
     def emb_text(s):
         e=model.encode_text(clip.tokenize([s],truncate=True).to(dev)).float(); return (e/e.norm(dim=-1,keepdim=True))[0]
+
+    def emb_prompt(c, full):
+        """Embedding of a prompt of taxon c. A prompt longer than the context of the text encoder is divided at sentence
+        boundaries into parts of at most 75 tokens, each part is encoded with the taxon name, and the embeddings are averaged."""
+        import re as _re
+        ntok = lambda s: len(clip.clip._tokenizer.encode(s))
+        if ntok(full) <= 75: return emb_text(full)
+        body = _re.sub(r"^" + _re.escape(c) + r"\s*[:,]\s*", "", full)
+        parts, cur = [], ""
+        for snt in [x.strip() for x in _re.split(r"(?<=[.;])\s+", body) if x.strip()]:
+            cand = (cur + " " + snt).strip()
+            if cur and ntok(f"{c}: {cand}") > 75: parts.append(f"{c}: {cur}"); cur = snt
+            else: cur = cand
+        if cur: parts.append(f"{c}: {cur}")
+        e = sum(emb_text(x) for x in parts)
+        return e / e.norm()
     @torch.no_grad()
     def emb_imgs(paths):
         out=[]
@@ -70,7 +86,7 @@ def main():
     # ---------- (1) prompt-type response: text-only accuracy ----------
     results={"prompt_type_accuracy":{},"clause_importance":{}}
     for mode in ("name","short","rich","discriminative"):
-        Wt=torch.stack([emb_text(P[c][mode]) for c in ORDER])  # [C,d]
+        Wt=torch.stack([emb_prompt(c,P[c][mode]) for c in ORDER])  # [C,d]
         # per-class accuracy: argmax sim over classes
         per={}
         for ci,c in enumerate(ORDER):
@@ -92,7 +108,7 @@ def main():
     # ---------- (2) clause-level occlusion importance ----------
     # baseline full-text embeddings for all classes per mode
     for mode in ("short","rich","discriminative"):
-        Wfull=torch.stack([emb_text(P[c][mode]) for c in ORDER])
+        Wfull=torch.stack([emb_prompt(c,P[c][mode]) for c in ORDER])
         results["clause_importance"][mode]={}
         for ci,c in enumerate(ORDER):
             e=test_emb[c]
@@ -107,7 +123,7 @@ def main():
             for k in range(len(cls)):
                 red=[cl for j,cl in enumerate(cls) if j!=k]
                 new_text=f"{c}: "+". ".join(red)+"." if red else c
-                t_ab=emb_text(new_text)
+                t_ab=emb_prompt(c,new_text)
                 own_ab=e@t_ab
                 margin_ab=(own_ab-best_other).mean().item()
                 imp.append({"clause":cls[k],"drop":round(margin_full-margin_ab,4)})
